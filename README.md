@@ -1,5 +1,11 @@
 # Invidious Tizen TV
 
+<p align="center">
+  <a href="releases/InvidiousTV-unsigned.wgt?raw=true"><img alt="Download InvidiousTV.wgt" src="https://img.shields.io/badge/%E2%AC%87%20Download-InvidiousTV.wgt-7aa2ff?style=for-the-badge"></a>
+</p>
+<p align="center"><sub>Unsigned Tizen package (Tizen 5.0+) &middot; must be signed with your own Samsung certificate before installing &middot; <a href="#install-on-your-tv">how</a></sub></p>
+
+
 A bare-bones, **anonymous YouTube search-and-watch app for Samsung Tizen TVs**, powered by [Invidious](https://invidious.io).
 
 You search. You get results. You press OK. It plays. That's it.

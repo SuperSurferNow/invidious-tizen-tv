@@ -1,4 +1,4 @@
-# Invidious TV
+# Invidious Tizen TV
 
 A bare-bones, **anonymous YouTube search-and-watch app for Samsung Tizen TVs**, powered by [Invidious](https://invidious.io).
 
@@ -8,6 +8,10 @@ You search. You get results. You press OK. It plays. That's it.
 - No accounts, no subscriptions, no history, no cookies — the only thing stored is which Invidious instance you picked
 - Thumbnails and video are fetched **through the Invidious instance**, so your TV never talks to Google
 - If an instance is down, the app silently tries the next one
+- **SponsorBlock** built in: sponsors, self-promo, "like & subscribe" reminders, intros and outros are skipped automatically (toast tells you), and shown as coloured marks on the progress bar. Lookups use SponsorBlock's k-anonymity endpoint — only the first 4 characters of a hash of the video id leave the TV, never the id itself. Toggle in the player's options menu.
+- **Search filters**: sort (relevance / newest / most viewed / top rated), upload date, and length — press ▲ from the first row.
+- **HD adaptive playback (beta)** through Samsung's native AVPlay player, with automatic fallback to the standard stream if it fails
+- Remembers (locally, on the TV) only: instance, SponsorBlock on/off, HD on/off, preferred subtitle language
 - Plain ES5 / flexbox, no frameworks — written to run on old Tizen web runtimes too
 
 Targets **Tizen 5.0+ (2019 TVs and newer)** and is written to also work on older sets
@@ -18,7 +22,7 @@ Targets **Tizen 5.0+ (2019 TVs and newer)** and is written to also work on older
 | Key | Search | Results | Player |
 |---|---|---|---|
 | ◀ ▶ | move between box / buttons | move | seek ±10 s (hold: 30 s, 60 s) |
-| ▲ ▼ | – | move (loads more near the end) | open options (quality · speed · subtitles) |
+| ▲ ▼ | – | move (loads more near the end); ▲ from the top row = filter bar (OK cycles a filter) | open options (quality · speed · subtitles · SponsorBlock) |
 | OK | opens the TV keyboard / presses button | play | play / pause |
 | Play · Pause · ⏪ ⏩ · Stop | | | work as expected |
 | Back | exit app | back to search | back to results (same card focused) |
@@ -51,13 +55,15 @@ Public instances come and go — if you see "couldn't reach an instance", pick a
 
 ## Known limitations (honest list)
 
-- **Quality**: playback uses Invidious's combined audio+video streams (`formatStreams`), which are usually
-  **360p, sometimes 720p**, depending on what YouTube currently serves that instance. 1080p+ needs DASH
-  (separate audio/video) — not implemented yet; Samsung's AVPlay would be the route.
+- **HD is beta and unverified on hardware.** Standard playback uses Invidious's combined streams, which are usually
+  **360p, sometimes 720p**. The *HD adaptive (beta)* entry in the Quality menu hands Invidious's DASH manifest to Samsung's
+  AVPlay. The plumbing is tested against a fake AVPlay, but not on a real TV; if your TV can't play it the app drops back to
+  the standard stream by itself. Choosing it once makes it the default for later videos. Playback speed isn't available in HD mode.
 - **Videos only**: channels and playlists are filtered out of results on purpose.
-- **Untested on real hardware in this repo's CI**: it was verified in desktop Chromium at 1920×1080 against a mock
-  Invidious API (see `test/`). Please open an issue with your TV model / Tizen version if something misbehaves.
+- **Not verified on real hardware**: tested in desktop Chromium at 1920×1080 against a mock Invidious + SponsorBlock API (see `test/`).
+  Please open an issue with your TV model / Tizen version if something misbehaves.
 - Some public instances rate-limit or block API access; the failover helps but can't fix that.
+- SponsorBlock needs `sponsor.ajay.app` to be reachable from your network; if it isn't, playback works normally without skipping.
 
 ## Develop
 

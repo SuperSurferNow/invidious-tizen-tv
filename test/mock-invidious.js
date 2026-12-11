@@ -24,6 +24,12 @@ http.createServer(function (req, res) {
       captions: [{ label: 'English', language_code: 'en', url: '/api/v1/captions/x?label=English' }] });
   }
   if (p.indexOf('/api/v1/captions/') === 0) { return send(res, 200, 'WEBVTT\n\n00:00:00.000 --> 00:00:30.000\nHello <i>subtitle</i>\n', 'text/vtt'); }
+  if (p.indexOf('/api/skipSegments/') === 0) {
+    return send(res, 200, [
+      { videoID: 'someoneelse', segments: [{ category: 'sponsor', actionType: 'skip', segment: [1, 2], UUID: 'x' }] },
+      { videoID: 'vid13', segments: [{ category: 'sponsor', actionType: 'skip', segment: [2, 5], UUID: 'u1' }] }
+    ]);
+  }
   if (p === '/api/v1/stats') { return send(res, 200, { version: 'mock' }); }
   if (p === '/latest_version') {
     var buf = fs.readFileSync(video), range = req.headers.range;

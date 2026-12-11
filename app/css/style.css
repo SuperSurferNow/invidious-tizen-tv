@@ -21,8 +21,9 @@ input{font-family:inherit;outline:none;border:0}
 
 /* ---- results ---- */
 .bar{z-index:2;background:#0d0d12;position:absolute;left:0;right:0;top:0;height:5rem;padding:0 3rem;display:-webkit-flex;display:flex;-webkit-align-items:center;align-items:center}
-.bar .btn{margin-left:0;height:3.4rem;line-height:3.4rem;font-size:1.1rem;padding:0 1.4rem}
-#r-title{margin-left:1.6rem;font-size:1.4rem;color:#9ea2b5;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.bar .btn{margin-left:.8rem;height:3.4rem;line-height:3.4rem;font-size:1.1rem;padding:0 1.4rem}
+#newsearch{margin-left:0!important}
+#r-title{-webkit-flex:1;flex:1;margin-left:1.6rem;font-size:1.4rem;color:#9ea2b5;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 #grid-wrap{position:absolute;left:0;right:0;top:5rem;bottom:0;overflow:hidden}
 #grid{position:relative;padding:.6rem 2.25rem 6rem;-webkit-transition:-webkit-transform .18s;transition:transform .18s}
 .card{display:inline-block;vertical-align:top;width:21rem;margin:.75rem .75rem 1.1rem}
@@ -73,9 +74,15 @@ input{font-family:inherit;outline:none;border:0}
 #custom-row.f{background:#fff;color:#000}
 
 /* ---- misc ---- */
-#toast{position:absolute;left:50%;bottom:3rem;max-width:50rem;padding:.9rem 1.8rem;margin-left:-25rem;width:50rem;text-align:center;border-radius:2rem;background:rgba(40,40,56,.97);font-size:1.15rem;opacity:0;-webkit-transition:opacity .25s;transition:opacity .25s;pointer-events:none}
+#toast{position:absolute;right:3rem;top:2.2rem;max-width:36rem;padding:.8rem 1.6rem;border-radius:2rem;background:rgba(40,40,56,.97);font-size:1.1rem;opacity:0;-webkit-transition:opacity .25s;transition:opacity .25s;pointer-events:none;z-index:9}
 #toast.on{opacity:1}
 #spin{display:none;position:absolute;left:50%;top:50%;width:4rem;height:4rem;margin:-2rem 0 0 -2rem;border:.35rem solid rgba(255,255,255,.2);border-top-color:#7aa2ff;border-radius:50%;-webkit-animation:spin .9s linear infinite;animation:spin .9s linear infinite}
 #spin.on{display:block}
 @-webkit-keyframes spin{to{-webkit-transform:rotate(360deg)}}
 @keyframes spin{to{transform:rotate(360deg)}}
+
+/* ---- AVPlay (native HD player renders behind the web layer) ---- */
+#avplay{position:absolute;left:0;top:0;width:100%;height:100%}
+html.av,html.av body,html.av #s-player{background:transparent}
+#p-marks{position:absolute;left:0;right:0;top:0;bottom:0}
+#p-marks i{position:absolute;top:0;bottom:0;opacity:.9;border-radius:.1rem}

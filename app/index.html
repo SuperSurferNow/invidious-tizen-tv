@@ -25,11 +25,13 @@
   <div class="bar">
     <div id="newsearch" class="btn">&#9664; New search</div>
     <div id="r-title"></div>
+    <div id="f-sort" class="btn"></div><div id="f-date" class="btn"></div><div id="f-dur" class="btn"></div>
   </div>
   <div id="grid-wrap"><div id="grid"></div><div id="r-status"></div></div>
 </section>
 
 <section id="s-player" class="screen">
+  <object id="avplay" type="application/avplayer"></object>
   <video id="vid" preload="auto"></video>
   <div id="subs"></div>
   <div id="osd">
@@ -37,7 +39,7 @@
     <div class="osd-bot">
       <div id="p-icon"></div>
       <div id="p-time">0:00</div>
-      <div id="p-bar"><div id="p-buf"></div><div id="p-fill"></div></div>
+      <div id="p-bar"><div id="p-buf"></div><div id="p-fill"></div><div id="p-marks"></div></div>
       <div id="p-dur">0:00</div>
     </div>
   </div>
@@ -59,6 +61,7 @@
 <div id="toast"></div>
 <div id="spin"></div>
 
+<script src="$WEBAPIS/webapis/webapis.js"></script>
 <script src="js/app.js"></script>
 </body>
 </html>

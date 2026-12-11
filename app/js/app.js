@@ -88,6 +88,53 @@
     try { x.open('GET', url, true); x.send(); } catch (e) { fin('request failed'); }
   }
 
+
+  /* ---- SponsorBlock config + a small SHA-256 (ASCII input) for its k-anonymity lookup ---- */
+  var SB_API = (function () { try { return window.localStorage.getItem('invtv.sbapi'); } catch (e) { return null; } })() || 'https://sponsor.ajay.app';
+  var SB_CATS = ['sponsor', 'selfpromo', 'interaction', 'intro', 'outro'];
+  var SB_NAMES = { sponsor: 'sponsor', selfpromo: 'self-promo', interaction: 'reminder', intro: 'intro', outro: 'outro' };
+  var SB_COLORS = { sponsor: '#00d400', selfpromo: '#ffff00', interaction: '#cc00ff', intro: '#00ffff', outro: '#3a6bff' };
+  var K256 = [
+    0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,
+    0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174,
+    0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc, 0x2de92c6f, 0x4a7484aa, 0x5cb0a9dc, 0x76f988da,
+    0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7, 0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967,
+    0x27b70a85, 0x2e1b2138, 0x4d2c6dfc, 0x53380d13, 0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85,
+    0xa2bfe8a1, 0xa81a664b, 0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070,
+    0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3,
+    0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2
+  ];
+  function sha256hex(str) {
+    var bytes = [], i, j;
+    for (i = 0; i < str.length; i++) { bytes.push(str.charCodeAt(i) & 0xff); }
+    var bitLen = bytes.length * 8;
+    bytes.push(0x80);
+    while (bytes.length % 64 !== 56) { bytes.push(0); }
+    bytes.push(0, 0, 0, 0, (bitLen >>> 24) & 255, (bitLen >>> 16) & 255, (bitLen >>> 8) & 255, bitLen & 255);
+    var h = [0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19];
+    function rotr(x, n) { return (x >>> n) | (x << (32 - n)); }
+    for (i = 0; i < bytes.length; i += 64) {
+      var w = [];
+      for (j = 0; j < 16; j++) { w[j] = (bytes[i + j * 4] << 24) | (bytes[i + j * 4 + 1] << 16) | (bytes[i + j * 4 + 2] << 8) | bytes[i + j * 4 + 3]; }
+      for (j = 16; j < 64; j++) {
+        var s0 = rotr(w[j - 15], 7) ^ rotr(w[j - 15], 18) ^ (w[j - 15] >>> 3);
+        var s1 = rotr(w[j - 2], 17) ^ rotr(w[j - 2], 19) ^ (w[j - 2] >>> 10);
+        w[j] = (w[j - 16] + s0 + w[j - 7] + s1) | 0;
+      }
+      var a = h[0], b = h[1], c = h[2], d = h[3], e = h[4], f = h[5], g = h[6], hh = h[7];
+      for (j = 0; j < 64; j++) {
+        var t1 = (hh + (rotr(e, 6) ^ rotr(e, 11) ^ rotr(e, 25)) + ((e & f) ^ (~e & g)) + K256[j] + w[j]) | 0;
+        var t2 = ((rotr(a, 2) ^ rotr(a, 13) ^ rotr(a, 22)) + ((a & b) ^ (a & c) ^ (b & c))) | 0;
+        hh = g; g = f; f = e; e = (d + t1) | 0; d = c; c = b; b = a; a = (t1 + t2) | 0;
+      }
+      h[0] = (h[0] + a) | 0; h[1] = (h[1] + b) | 0; h[2] = (h[2] + c) | 0; h[3] = (h[3] + d) | 0;
+      h[4] = (h[4] + e) | 0; h[5] = (h[5] + f) | 0; h[6] = (h[6] + g) | 0; h[7] = (h[7] + hh) | 0;
+    }
+    var out = '';
+    for (i = 0; i < 8; i++) { out += ('00000000' + (h[i] >>> 0).toString(16)).slice(-8); }
+    return out;
+  }
+
   /* ------------------------------------------------------------ instances */
   var instance = normBase(store.get('instance')) || DEFAULT_INSTANCES[0];
   var customInstances = parseJSON(store.get('custom'), []);
@@ -177,17 +224,42 @@
   };
 
   /* ============================================================ RESULTS */
-  var R = { query: '', page: 0, items: [], seen: {}, loading: false, more: true, idx: 0, zone: 'grid', cols: 4, ty: 0, gen: 0 };
+  var SORTS = [['', 'Relevance'], ['upload_date', 'Newest'], ['view_count', 'Most viewed'], ['rating', 'Top rated']];
+  var DATES = [['', 'Any time'], ['today', 'Today'], ['week', 'This week'], ['month', 'This month'], ['year', 'This year']];
+  var DURS = [['', 'Any length'], ['short', 'Under 4 min'], ['medium', '4–20 min'], ['long', 'Over 20 min']];
+  var FILTERS = [SORTS, DATES, DURS];
+  var R = { query: '', page: 0, items: [], seen: {}, loading: false, more: true, idx: 0, zone: 'grid', bar: 0, cols: 4, ty: 0, gen: 0, f: [0, 0, 0] };
 
-  function doSearch(q) {
+  function barItems() { return [$('newsearch'), $('f-sort'), $('f-date'), $('f-dur')]; }
+  function renderFilters() {
+    $('f-sort').textContent = SORTS[R.f[0]][1];
+    $('f-date').textContent = DATES[R.f[1]][1];
+    $('f-dur').textContent = DURS[R.f[2]][1];
+  }
+
+  function doSearch(q, keepFilters) {
     q = (q || '').replace(/^\s+|\s+$/g, '');
     if (!q) { toast('Type something to search'); return; }
-    R.query = q; R.page = 0; R.items = []; R.seen = {}; R.more = true; R.idx = 0; R.zone = 'grid'; R.ty = 0; R.gen++;
+    if (!keepFilters) { R.f = [0, 0, 0]; R.bar = 0; }
+    R.query = q; R.page = 0; R.items = []; R.seen = {}; R.more = true; R.idx = 0; R.ty = 0; R.gen++;
+    R.zone = keepFilters ? 'bar' : 'grid';
+    R.loading = false;
     $('grid').innerHTML = '';
     $('r-status').textContent = '';
     $('r-title').textContent = '“' + q + '”';
+    renderFilters();
+    var tr = 'translateY(0)';
+    $('grid').style.webkitTransform = tr; $('grid').style.transform = tr;
     go('results');
     loadMore();
+  }
+
+  function searchPath(page) {
+    var p = '/api/v1/search?type=video&q=' + encodeURIComponent(R.query) + '&page=' + page;
+    if (SORTS[R.f[0]][0]) { p += '&sort_by=' + SORTS[R.f[0]][0]; }
+    if (DATES[R.f[1]][0]) { p += '&date=' + DATES[R.f[1]][0]; }
+    if (DURS[R.f[2]][0]) { p += '&duration=' + DURS[R.f[2]][0]; }
+    return p;
   }
 
   function loadMore() {
@@ -195,7 +267,7 @@
     R.loading = true;
     var gen = R.gen, page = R.page + 1;
     if (page === 1) { spin(true); }
-    api('/api/v1/search?type=video&q=' + encodeURIComponent(R.query) + '&page=' + page, function (err, data, base) {
+    api(searchPath(page), function (err, data, base) {
       if (gen !== R.gen) { return; }
       R.loading = false;
       spin(false);
@@ -273,7 +345,8 @@
 
   function setZone(z) {
     R.zone = z;
-    setF($('newsearch'), z === 'bar');
+    var bi = barItems(), k;
+    for (k = 0; k < bi.length; k++) { setF(bi[k], z === 'bar' && k === R.bar); }
     var cs = cards();
     if (cs[R.idx]) { setF(cs[R.idx], z === 'grid'); }
   }
@@ -281,6 +354,7 @@
   screens.results = {
     el: $('s-results'),
     show: function () {
+      renderFilters();
       setZone(R.zone);
       if (R.items.length) { focusCard(R.idx); }
     }
@@ -288,8 +362,17 @@
   screens.results.key = function (k) {
     if (R.zone === 'bar') {
       if (k === 'down' && R.items.length) { setZone('grid'); return true; }
-      if (k === 'enter' || k === 'back') { go('search'); return true; }
-      return k === 'left' || k === 'right' || k === 'up';
+      if (k === 'left') { R.bar = clamp(R.bar - 1, 0, 3); setZone('bar'); return true; }
+      if (k === 'right') { R.bar = clamp(R.bar + 1, 0, 3); setZone('bar'); return true; }
+      if (k === 'enter') {
+        if (R.bar === 0) { go('search'); return true; }
+        var fi = R.bar - 1;
+        R.f[fi] = (R.f[fi] + 1) % FILTERS[fi].length;
+        doSearch(R.query, true);
+        return true;
+      }
+      if (k === 'back') { go('search'); return true; }
+      return k === 'up' || k === 'down';
     }
     var n = R.items.length;
     if (k === 'left') { if (R.idx % R.cols > 0) { focusCard(R.idx - 1); } return true; }
@@ -306,20 +389,72 @@
 
   /* ============================================================ PLAYER */
   var SPEEDS = [0.5, 0.75, 1, 1.25, 1.5, 2];
+  var AV = (window.webapis && window.webapis.avplay) || null; /* Samsung AVPlay – only exists on the TV */
   var P = {
     vid: $('vid'), item: null, base: '', formats: [], fi: 0, speedI: 2, captions: [], capI: -1, cues: [],
     pending: 0, seekTimer: null, streak: 0, lastSeek: 0, osdTimer: null, tick: null,
-    menuOpen: false, menuRow: 0, failovers: 0, resumeAt: 0, gen: 0, endTimer: null
+    menuOpen: false, menuRow: 0, failovers: 0, resumeAt: 0, gen: 0, endTimer: null,
+    sb: [], sbDone: {}, sbReq: null, marksDone: false,
+    sbOn: store.get('sb') !== '0', hd: store.get('hd') === '1'
   };
+  var E = { mode: 'html', t: 0, paused: true }; /* playback engine state: HTML5 <video> or AVPlay */
 
   function play(item) { go('player', item); }
+  function noop() {}
+
+  /* ---- engine abstraction: everything below talks to these, never to <video> directly ---- */
+  function eTime() { return E.mode === 'av' ? E.t / 1000 : P.vid.currentTime; }
+  function eDur() {
+    if (E.mode === 'av') { try { return AV.getDuration() / 1000; } catch (e) { return 0; } }
+    return P.vid.duration;
+  }
+  function ePaused() { return E.mode === 'av' ? E.paused : P.vid.paused; }
+  function eBuf() {
+    if (E.mode === 'av') { return 0; }
+    var b = P.vid.buffered;
+    return b && b.length ? b.end(b.length - 1) : 0;
+  }
+  function setIcon() { $('p-icon').textContent = ePaused() ? '❚❚' : '▶'; }
+  function ePlay() {
+    if (E.mode === 'av') { try { AV.play(); E.paused = false; } catch (e) { /* ignore */ } setIcon(); return; }
+    var p = P.vid.play();
+    if (p && p.catch) { p.catch(noop); }
+  }
+  function ePause() {
+    if (E.mode === 'av') { try { AV.pause(); E.paused = true; } catch (e) { /* ignore */ } setIcon(); return; }
+    P.vid.pause();
+  }
+  function eSeek(t) {
+    if (E.mode === 'av') {
+      E.t = t * 1000;
+      try { AV.seekTo(Math.round(t * 1000), noop, noop); } catch (e) { /* ignore */ }
+      return;
+    }
+    try { P.vid.currentTime = t; } catch (e2) { /* ignore */ }
+  }
+  function eStop() {
+    if (E.mode === 'av') {
+      try { AV.stop(); } catch (e) { /* ignore */ }
+      try { AV.close(); } catch (e2) { /* ignore */ }
+    }
+    var v = P.vid;
+    try { v.pause(); v.removeAttribute('src'); v.load(); } catch (e3) { /* ignore */ }
+    document.documentElement.classList.remove('av');
+    v.style.display = '';
+    E.mode = 'html'; E.t = 0; E.paused = true;
+  }
+  function endPlayback() {
+    clearTimeout(P.endTimer);
+    P.endTimer = setTimeout(function () { if (curName === 'player') { go('results'); } }, 800);
+  }
 
   screens.player = {
     el: $('s-player'),
     show: function (item) {
       P.item = item; P.gen++; P.failovers = 0; P.speedI = 2; P.capI = -1; P.cues = []; P.captions = [];
       P.pending = 0; P.menuOpen = false; P.resumeAt = 0;
-      $('menu').className = ''; $('subs').textContent = ''; $('p-msg').textContent = '';
+      P.sb = []; P.sbDone = {}; P.sbReq = null; P.marksDone = false;
+      $('menu').className = ''; $('subs').textContent = ''; $('p-msg').textContent = ''; $('p-marks').innerHTML = '';
       $('p-title').textContent = item.title || '';
       $('p-author').textContent = item.author || '';
       $('p-icon').textContent = '▶';
@@ -328,22 +463,27 @@
       spin(true);
       showOsd();
       clearInterval(P.tick);
-      P.tick = setInterval(updateBar, 400);
+      P.tick = setInterval(tick, 250);
       loadInfo(item.videoId, P.gen);
     },
     hide: function () {
       P.gen++;
       clearInterval(P.tick); clearTimeout(P.osdTimer); clearTimeout(P.seekTimer); clearTimeout(P.endTimer);
-      var v = P.vid;
-      try { v.pause(); v.removeAttribute('src'); v.load(); } catch (e) { /* ignore */ }
+      eStop();
       spin(false);
       $('osd').className = ''; $('menu').className = '';
     }
   };
 
+  function tick() {
+    updateBar();
+    renderSub();
+    sbCheck();
+  }
+
   function loadInfo(id, gen) {
     var fields = 'title,author,lengthSeconds,liveNow,hlsUrl,formatStreams,captions';
-    api('/api/v1/videos/' + encodeURIComponent(id) + '?fields=' + fields, function (err, d, base) {
+    api('/api/v1/videos/' + encodeURIComponent(id) + '?local=true&fields=' + fields, function (err, d, base) {
       if (gen !== P.gen) { return; }
       if (err || !d) { return fail('Couldn’t load this video. Press BACK.'); }
       P.base = base;
@@ -367,15 +507,25 @@
           });
         }
         fm.sort(function (a, b) { return b.h - a.h; });
+        if (AV) { /* adaptive (HD) playback through the TV's native player */
+          fm.unshift({ label: 'HD adaptive (beta)', dash: true, url: base + '/api/manifest/dash/id/' + encodeURIComponent(id) + '?local=true' });
+        }
       }
       if (!fm.length) { return fail('No playable stream on this instance. Press BACK.'); }
-      P.formats = fm; P.fi = 0;
+      P.formats = fm;
+      P.fi = (fm[0].dash && !P.hd && fm.length > 1) ? 1 : 0;
       P.captions = d.captions || [];
       if (d.title) { $('p-title').textContent = d.title; }
       if (d.author) { $('p-author').textContent = d.author; }
       startStream(0);
+      if (P.sbOn && !d.liveNow) { loadSB(id, gen); }
+      var pref = store.get('sublang'), ci;
+      if (pref) {
+        for (ci = 0; ci < P.captions.length; ci++) { if (capCode(P.captions[ci]) === pref) { setCaption(ci); break; } }
+      }
     });
   }
+  function capCode(c) { return c.language_code || c.languageCode || c.label || ''; }
 
   function fail(msg) {
     spin(false);
@@ -384,19 +534,50 @@
   }
 
   function startStream(resumeAt) {
-    var v = P.vid;
+    var f = P.formats[P.fi], v = P.vid;
     P.resumeAt = resumeAt || 0;
     $('p-msg').textContent = '';
     spin(true);
-    v.src = P.formats[P.fi].url;
+    eStop();
+    if (f.dash && AV) {
+      E.mode = 'av'; E.t = P.resumeAt * 1000; E.paused = true;
+      document.documentElement.classList.add('av');
+      v.style.display = 'none';
+      return avStart(f.url);
+    }
+    v.src = f.url;
     try { v.load(); } catch (e) { /* ignore */ }
-    var p = v.play();
-    if (p && p.catch) { p.catch(function () { /* surfaced through 'error' event */ }); }
+    ePlay();
+  }
+
+  function avStart(url) {
+    var gen = P.gen;
+    function bad() { if (gen === P.gen) { onVideoError(); } }
+    try {
+      AV.open(url);
+      AV.setDisplayRect(0, 0, window.innerWidth || 1920, window.innerHeight || 1080);
+      AV.setListener({
+        onbufferingstart: function () { spin(true); },
+        onbufferingprogress: noop,
+        onbufferingcomplete: function () { spin(false); },
+        oncurrentplaytime: function (ms) { E.t = ms; },
+        onevent: noop, onsubtitlechange: noop, ondrmevent: noop,
+        onstreamcompleted: function () { if (gen === P.gen) { endPlayback(); } },
+        onerror: bad
+      });
+      AV.prepareAsync(function () {
+        if (gen !== P.gen) { return; }
+        spin(false);
+        if (P.resumeAt > 0) { eSeek(P.resumeAt); P.resumeAt = 0; }
+        ePlay();
+        showOsd();
+      }, bad);
+    } catch (e) { bad(); }
   }
 
   function onVideoError() {
     if (!P.item || curName !== 'player' || !P.formats.length) { return; }
-    var t = P.vid.currentTime || P.resumeAt;
+    var t = eTime() || P.resumeAt;
     if (P.fi + 1 < P.formats.length) {
       P.fi++;
       toast('Trying ' + P.formats[P.fi].label + '…');
@@ -419,31 +600,28 @@
 
   (function wireVideo() {
     var v = P.vid;
-    v.addEventListener('error', onVideoError, false);
+    v.addEventListener('error', function () { if (E.mode === 'html') { onVideoError(); } }, false);
     v.addEventListener('loadedmetadata', function () {
-      if (P.resumeAt > 0 && isFinite(v.duration)) { try { v.currentTime = P.resumeAt; } catch (e) { /* ignore */ } }
+      if (P.resumeAt > 0 && isFinite(v.duration)) { eSeek(P.resumeAt); }
       P.resumeAt = 0;
       v.playbackRate = SPEEDS[P.speedI];
     }, false);
-    v.addEventListener('playing', function () { spin(false); $('p-icon').textContent = '▶'; scheduleOsdHide(); }, false);
+    v.addEventListener('playing', function () { spin(false); setIcon(); scheduleOsdHide(); }, false);
     v.addEventListener('waiting', function () { spin(true); }, false);
-    v.addEventListener('pause', function () { $('p-icon').textContent = '❚❚'; showOsd(); }, false);
-    v.addEventListener('timeupdate', renderSub, false);
-    v.addEventListener('ended', function () {
-      P.endTimer = setTimeout(function () { if (curName === 'player') { go('results'); } }, 800);
-    }, false);
-    document.addEventListener('visibilitychange', function () { if (document.hidden && curName === 'player') { v.pause(); } }, false);
+    v.addEventListener('pause', function () { setIcon(); showOsd(); }, false);
+    v.addEventListener('ended', endPlayback, false);
+    document.addEventListener('visibilitychange', function () { if (document.hidden && curName === 'player') { ePause(); } }, false);
   })();
 
   function updateBar() {
-    var v = P.vid, d = v.duration, live = !isFinite(d) || !d;
-    var pos = clamp(v.currentTime + P.pending, 0, live ? 1e9 : d);
+    var d = eDur(), live = !isFinite(d) || !d;
+    var pos = clamp(eTime() + P.pending, 0, live ? 1e9 : d);
     $('p-time').textContent = fmtTime(pos);
     if (!live) {
       $('p-dur').textContent = fmtTime(d);
       $('p-fill').style.width = (pos / d * 100) + '%';
-      var b = v.buffered;
-      $('p-buf').style.width = (b && b.length ? Math.min(100, b.end(b.length - 1) / d * 100) : 0) + '%';
+      $('p-buf').style.width = Math.min(100, eBuf() / d * 100) + '%';
+      if (!P.marksDone && P.sb.length) { renderMarks(d); }
     } else {
       $('p-fill').style.width = '0';
     }
@@ -451,6 +629,7 @@
 
   function showOsd(keep) {
     $('osd').className = 'on';
+    setIcon();
     updateBar();
     clearTimeout(P.osdTimer);
     if (!keep) { scheduleOsdHide(); }
@@ -458,13 +637,12 @@
   function scheduleOsdHide() {
     clearTimeout(P.osdTimer);
     P.osdTimer = setTimeout(function () {
-      if (!P.vid.paused && !P.menuOpen && !P.pending) { $('osd').className = ''; } else { scheduleOsdHide(); }
+      if (!ePaused() && !P.menuOpen && !P.pending) { $('osd').className = ''; } else { scheduleOsdHide(); }
     }, 4000);
   }
 
   function togglePlay() {
-    var v = P.vid;
-    if (v.paused) { var p = v.play(); if (p && p.catch) { p.catch(function () {}); } } else { v.pause(); }
+    if (ePaused()) { ePlay(); } else { ePause(); }
     showOsd();
   }
   function seekBy(dir) {
@@ -476,11 +654,65 @@
     showOsd(true);
     clearTimeout(P.seekTimer);
     P.seekTimer = setTimeout(function () {
-      var v = P.vid;
-      if (isFinite(v.duration)) { try { v.currentTime = clamp(v.currentTime + P.pending, 0, v.duration); } catch (e) { /* ignore */ } }
+      var d = eDur();
+      if (isFinite(d) && d > 0) { eSeek(clamp(eTime() + P.pending, 0, d)); }
       P.pending = 0;
       showOsd();
     }, 550);
+  }
+
+  /* ---- SponsorBlock ----
+     Privacy: we send only the first 4 hex chars of sha256(videoId), as the SponsorBlock API's
+     k-anonymity endpoint intends, and pick our video out of the response locally. */
+  function loadSB(id, gen) {
+    if (P.sbReq === id) { return; }
+    P.sbReq = id; P.sb = []; P.sbDone = {}; P.marksDone = false;
+    var url = SB_API + '/api/skipSegments/' + sha256hex(id).substr(0, 4) +
+      '?categories=' + encodeURIComponent(JSON.stringify(SB_CATS)) + '&actionTypes=' + encodeURIComponent('["skip"]');
+    getJSON(url, 8000, function (err, data) {
+      if (gen !== P.gen) { P.sbReq = null; return; }
+      if (err || !(data instanceof Array)) { return; }
+      var out = [], i, j;
+      for (i = 0; i < data.length; i++) {
+        if (!data[i] || data[i].videoID !== id) { continue; }
+        var segs = data[i].segments || [];
+        for (j = 0; j < segs.length; j++) {
+          var s = segs[j];
+          if (s.segment && s.segment.length === 2 && (!s.actionType || s.actionType === 'skip')) {
+            out.push({ a: s.segment[0], b: s.segment[1], cat: s.category, id: s.UUID || (s.category + j) });
+          }
+        }
+      }
+      out.sort(function (x, y) { return x.a - y.a; });
+      P.sb = out; P.marksDone = false;
+    });
+  }
+  function sbCheck() {
+    if (!P.sbOn || !P.sb.length || ePaused()) { return; }
+    var d = eDur();
+    if (!isFinite(d) || !d) { return; }
+    var t = eTime(), i;
+    for (i = 0; i < P.sb.length; i++) {
+      var s = P.sb[i];
+      if (!P.sbDone[s.id] && t >= s.a && t < s.b - 0.3) {
+        P.sbDone[s.id] = 1; /* skip each segment once, so rewinding into it works */
+        toast('Skipped ' + (SB_NAMES[s.cat] || 'segment'), 2200);
+        eSeek(s.b >= d - 1 ? Math.max(0, d - 0.3) : s.b);
+        return;
+      }
+    }
+  }
+  function renderMarks(d) {
+    var m = $('p-marks'), i;
+    m.innerHTML = '';
+    for (i = 0; i < P.sb.length; i++) {
+      var s = P.sb[i], mk = document.createElement('i');
+      mk.style.left = clamp(s.a / d * 100, 0, 100) + '%';
+      mk.style.width = Math.max(0.3, (clamp(s.b, 0, d) - s.a) / d * 100) + '%';
+      mk.style.background = SB_COLORS[s.cat] || '#0f0';
+      m.appendChild(mk);
+    }
+    P.marksDone = true;
   }
 
   /* ---- subtitles (parsed from the instance's WebVTT) ---- */
@@ -518,25 +750,37 @@
   }
   function renderSub() {
     if (!P.cues.length) { return; }
-    var t = P.vid.currentTime, txt = '', i;
+    var t = eTime(), txt = '', i;
     for (i = 0; i < P.cues.length; i++) { if (t >= P.cues[i].a && t <= P.cues[i].b) { txt = P.cues[i].t; break; } }
     if ($('subs').textContent !== txt) { $('subs').textContent = txt; }
   }
 
-  /* ---- options menu: quality / speed / subtitles ---- */
+  /* ---- options menu: quality / speed / subtitles / SponsorBlock ---- */
   function menuRows() {
     return [
       { name: 'Quality', val: function () { return P.formats[P.fi] ? P.formats[P.fi].label : '-'; },
         change: function (d) {
           var n = clamp(P.fi + d, 0, P.formats.length - 1);
-          if (n !== P.fi) { P.fi = n; startStream(P.vid.currentTime); }
+          if (n !== P.fi) {
+            P.fi = n;
+            if (AV) { P.hd = !!P.formats[n].dash; store.set('hd', P.hd ? '1' : '0'); }
+            startStream(eTime());
+          }
         } },
-      { name: 'Speed', val: function () { return SPEEDS[P.speedI] + '×'; },
-        change: function (d) { P.speedI = clamp(P.speedI + d, 0, SPEEDS.length - 1); P.vid.playbackRate = SPEEDS[P.speedI]; } },
-      { name: 'Subtitles', val: function () { return P.capI < 0 ? 'Off' : (P.captions[P.capI].label || P.captions[P.capI].language_code || 'On'); },
+      { name: 'Speed', val: function () { return E.mode === 'av' ? 'n/a (HD)' : SPEEDS[P.speedI] + '×'; },
+        change: function (d) {
+          if (E.mode === 'av') { return; }
+          P.speedI = clamp(P.speedI + d, 0, SPEEDS.length - 1); P.vid.playbackRate = SPEEDS[P.speedI];
+        } },
+      { name: 'Subtitles', val: function () { return P.capI < 0 ? 'Off' : (P.captions[P.capI].label || capCode(P.captions[P.capI]) || 'On'); },
         change: function (d) {
           var n = clamp(P.capI + d, -1, P.captions.length - 1);
-          if (n !== P.capI) { setCaption(n); }
+          if (n !== P.capI) { setCaption(n); store.set('sublang', n < 0 ? '' : capCode(P.captions[n])); }
+        } },
+      { name: 'SponsorBlock', val: function () { return P.sbOn ? 'On' : 'Off'; },
+        change: function () {
+          P.sbOn = !P.sbOn; store.set('sb', P.sbOn ? '1' : '0');
+          if (P.sbOn && P.item) { loadSB(P.item.videoId, P.gen); }
         } }
     ];
   }
@@ -555,8 +799,8 @@
 
   screens.player.key = function (k) {
     if (P.menuOpen) {
-      if (k === 'up') { P.menuRow = clamp(P.menuRow - 1, 0, 2); }
-      else if (k === 'down') { P.menuRow = clamp(P.menuRow + 1, 0, 2); }
+      if (k === 'up') { P.menuRow = clamp(P.menuRow - 1, 0, 3); }
+      else if (k === 'down') { P.menuRow = clamp(P.menuRow + 1, 0, 3); }
       else if (k === 'left') { menuRows()[P.menuRow].change(-1); }
       else if (k === 'right') { menuRows()[P.menuRow].change(1); }
       else if (k === 'enter' || k === 'back') { closeMenu(); return true; }
@@ -566,8 +810,8 @@
     }
     switch (k) {
       case 'enter': case 'playpause': togglePlay(); return true;
-      case 'play': if (P.vid.paused) { togglePlay(); } return true;
-      case 'pause': if (!P.vid.paused) { togglePlay(); } return true;
+      case 'play': if (ePaused()) { togglePlay(); } return true;
+      case 'pause': if (!ePaused()) { togglePlay(); } return true;
       case 'left': case 'rw': seekBy(-1); return true;
       case 'right': case 'ff': seekBy(1); return true;
       case 'up': case 'down': P.menuOpen = true; P.menuRow = 0; renderMenu(); showOsd(true); return true;

@@ -1,0 +1,55 @@
+// End-to-end smoke test: node test/e2e.js  (needs playwright + test/sample.mp4)
+var playwright = require('playwright'), http = require('http'), fs = require('fs'), path = require('path'), cp = require('child_process');
+var out = process.env.SHOTS || '/tmp/invtv-shots';
+fs.mkdirSync(out, { recursive: true });
+var appDir = path.join(__dirname, '..', 'app');
+var mime = { html: 'text/html', js: 'text/javascript', css: 'text/css', png: 'image/png' };
+var web = http.createServer(function (q, r) {
+  var f = path.join(appDir, q.url === '/' ? 'index.html' : q.url.split('?')[0]);
+  fs.readFile(f, function (e, d) { if (e) { r.writeHead(404); return r.end(); } r.writeHead(200, { 'Content-Type': mime[f.split('.').pop()] || 'text/plain' }); r.end(d); });
+}).listen(8099);
+var mock = cp.spawn('node', [path.join(__dirname, 'mock-invidious.js'), '4099']);
+function ok(c, m) { console.log((c ? 'PASS ' : 'FAIL ') + m); if (!c) { process.exitCode = 1; } }
+(async function () {
+  await new Promise(function (r) { setTimeout(r, 600); });
+  var b = await playwright.chromium.launch({ args: ['--autoplay-policy=no-user-gesture-required'] });
+  var ctx = await b.newContext({ viewport: { width: 1920, height: 1080 } });
+  await ctx.addInitScript(function () { localStorage.setItem('invtv.instance', 'http://localhost:4099'); });
+  var pg = await ctx.newPage(), errs = [];
+  pg.on('pageerror', function (e) { errs.push(String(e)); });
+  pg.on('console', function (m) { if (m.type() === 'error' && !/ERR_TUNNEL|ERR_CONNECTION_REFUSED/.test(m.text())) { errs.push(m.text()); } });
+  var key = function (k) { return pg.keyboard.press(k); }, wait = function (ms) { return pg.waitForTimeout(ms); };
+  await pg.goto('http://localhost:8099/');
+  await pg.screenshot({ path: out + '/1-search.png' });
+  await pg.keyboard.type('cats');
+  await key('Enter'); await wait(1000);
+  var n = await pg.locator('.card').count();
+  ok(n === 20, 'search shows 20 video cards (channel filtered), got ' + n);
+  await pg.screenshot({ path: out + '/2-results.png' });
+  await key('ArrowRight'); await key('ArrowDown'); await key('ArrowDown'); await key('ArrowDown'); await wait(800);
+  n = await pg.locator('.card').count();
+  ok(n > 20, 'infinite scroll loaded more, now ' + n);
+  await pg.screenshot({ path: out + '/3-scrolled.png' });
+  await key('Enter'); await wait(1500);
+  ok(await pg.evaluate(function () { return document.getElementById('s-player').classList.contains('on'); }), 'player screen open');
+  var src = await pg.evaluate(function () { return document.getElementById('vid').src; });
+  ok(/itag=22/.test(src) && /local=true/.test(src), 'best quality + local proxy used: ' + src);
+  var t = await pg.evaluate(function () { var v = document.getElementById('vid'); return [v.readyState, v.paused, v.currentTime, v.error && v.error.code]; });
+  console.log('video state', JSON.stringify(t));
+  await pg.screenshot({ path: out + '/4-player.png' });
+  await key('Enter'); await wait(300);
+  ok(await pg.evaluate(function () { return document.getElementById('vid').paused; }), 'enter pauses');
+  await key('ArrowRight'); await key('ArrowRight'); await wait(900);
+  await key('ArrowDown'); await key('ArrowDown'); await key('ArrowRight'); await wait(400);
+  await pg.screenshot({ path: out + '/5-menu.png' });
+  await key('Enter'); await key('Enter'); await wait(300); await key('Escape'); await wait(500);
+  ok(await pg.evaluate(function () { return document.getElementById('s-results').classList.contains('on'); }), 'back returns to results');
+  var focused = await pg.evaluate(function () { return document.querySelector('.card.f').getAttribute('data-i'); });
+  ok(focused === '13', 'focus restored on same card (' + focused + ')');
+  await key('Escape'); await wait(200);
+  await key('ArrowRight'); await key('ArrowRight'); await key('Enter'); await wait(1200);
+  await pg.screenshot({ path: out + '/6-settings.png' });
+  ok(await pg.evaluate(function () { return document.getElementById('s-settings').classList.contains('on'); }), 'settings open');
+  ok(errs.length === 0, 'no console/page errors ' + errs.join(' | '));
+  await b.close(); web.close(); mock.kill();
+})().catch(function (e) { console.error(e); process.exitCode = 1; web.close(); mock.kill(); });

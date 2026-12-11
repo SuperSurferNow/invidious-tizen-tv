@@ -1,7 +1,7 @@
 # Invidious Tizen TV
 
 <p align="center">
-  <a href="releases/InvidiousTV-unsigned.wgt?raw=true"><img alt="Download InvidiousTV.wgt" src="https://img.shields.io/badge/%E2%AC%87%20Download-InvidiousTV.wgt-7aa2ff?style=for-the-badge"></a>
+  <a href="InvidiousTV.wgt?raw=true"><img alt="Download InvidiousTV.wgt" src="https://img.shields.io/badge/%E2%AC%87%20Download-InvidiousTV.wgt-7aa2ff?style=for-the-badge"></a>
 </p>
 <p align="center"><sub>Unsigned Tizen package (Tizen 5.0+) &middot; must be signed with your own Samsung certificate before installing &middot; <a href="#install-on-your-tv">how</a></sub></p>
 
@@ -43,7 +43,7 @@ to *your* certificate and TV, so the `.wgt` in Releases / CI is unsigned and mus
 1. **TV**: Apps → press `1 2 3 4 5` on the remote → enable **Developer mode**, enter your PC's IP, reboot the TV.
 2. **PC**: install [Tizen Studio](https://developer.tizen.org/development/tizen-studio/download) (with the *TV Extensions* package) and create a **Samsung certificate** in *Certificate Manager* (include your TV's DUID).
 3. Connect: `sdb connect <TV-IP>`  (check with `sdb devices`).
-4. Get the app: either grab `InvidiousTV.wgt` from Releases, or `./scripts/build.sh`.
+4. Get the app: either grab `InvidiousTV.wgt` from the repo root (or Releases), or `./scripts/build.sh`.
 5. Sign + install, using the profile name you created:
    ```sh
    tizen package -t wgt -s <your-profile> -- app/        # signs and writes InvidiousTV.wgt

@@ -1,0 +1,11 @@
+{
+  "name": "Invidious Tizen TV",
+  "description": "Minimal, anonymous YouTube search-and-watch client built on Invidious: no recommendations, accounts or history. Search, pick a video, watch. SponsorBlock auto-skip, search filters, subtitles, optional beta HD playback. Tizen 5.0+ (written to run on older sets too).",
+  "category": "streaming",
+  "repo": "SuperSurferNow/invidious-tizen-tv",
+  "source": "release",
+  "branch": "main",
+  "assets": [
+    { "match": "^InvidiousTV[.]wgt$", "output_name": "InvidiousTV.wgt" }
+  ]
+}

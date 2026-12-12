@@ -9,15 +9,28 @@ var svg = function (id) { var h = (parseInt(id.replace(/\D/g, '') || '1', 10) * 
 http.createServer(function (req, res) {
   var u = url.parse(req.url, true), p = u.pathname;
   if (p === '/api/v1/search') {
-    var page = +u.query.page || 1, out = [];
+    var page = +u.query.page || 1, type = u.query.type || 'video', out = [];
+    var channels = [
+      { type: 'channel', author: 'Chan A', authorId: 'UCaaa', authorThumbnails: [{ url: '/ggpht/a=s100', width: 100 }, { url: 'https://yt3.ggpht.com/x=s176', width: 176 }], subCount: 12345, videoCount: 42 },
+      { type: 'channel', author: 'Zed Channel', authorId: 'UCzzz', authorThumbnails: [{ url: 'https://evil.example/a.jpg', width: 176 }], subCount: 99, videoCount: 3 }
+    ];
+    if (type === 'channel') { return send(res, 200, page === 1 ? channels : []); }
     if (page > 3) { return send(res, 200, []); }
     for (var i = 0; i < 20; i++) {
       var n = (page - 1) * 20 + i;
-      out.push({ type: 'video', title: 'Result ' + n + ' for ' + u.query.q + ' – a reasonably long title that wraps onto two lines', videoId: 'vid' + n, author: 'Channel ' + (n % 5), lengthSeconds: 60 + n * 37, viewCount: n * 123457, publishedText: n + ' days ago' });
+      out.push({ type: 'video', title: 'Result ' + n + ' for ' + u.query.q + ' \u2013 a reasonably long title that wraps onto two lines', videoId: 'vid' + n, author: 'Chan A', authorId: 'UCaaa', lengthSeconds: 60 + n * 37, viewCount: n * 123457, publishedText: n + ' days ago' });
     }
-    out.splice(3, 0, { type: 'channel', author: 'ignored' });
+    if (type === 'all' && page === 1) { out.push(channels[0], channels[1], { type: 'playlist', title: 'ignored playlist', playlistId: 'PL1' }); }
     return send(res, 200, out);
   }
+  var cm = /^\/api\/v1\/channels\/([^\/]+)(\/videos)?$/.exec(p);
+  if (cm) {
+    if (!cm[2]) { return send(res, 200, { author: 'Chan A', authorId: cm[1], subCount: 12345, authorThumbnails: [{ url: '/ggpht/a=s176', width: 176 }] }); }
+    var second = u.query.continuation === 'c2', vids = [];
+    for (var j = 0; j < 10; j++) { vids.push({ type: 'video', title: 'Channel video ' + (second ? 10 + j : j), videoId: 'cv' + (second ? 10 + j : j), author: 'Chan A', authorId: cm[1], lengthSeconds: 100 + j, viewCount: 1000 * j, publishedText: j + ' days ago' }); }
+    return send(res, 200, { videos: vids, continuation: second ? '' : 'c2' });
+  }
+  if (p.indexOf('/ggpht/') === 0) { return send(res, 200, svg('av'), 'image/svg+xml'); }
   if (p.indexOf('/api/v1/videos/') === 0) {
     return send(res, 200, { title: 'Playing ' + p.split('/').pop(), author: 'Channel X', lengthSeconds: 10, liveNow: false,
       formatStreams: [{ itag: '18', qualityLabel: '360p', container: 'mp4', type: 'video/webm' }, { itag: '22', qualityLabel: '720p', container: 'mp4', type: 'video/webm' }],

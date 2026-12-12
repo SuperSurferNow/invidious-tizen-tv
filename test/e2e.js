@@ -25,11 +25,11 @@ function ok(c, m) { console.log((c ? 'PASS ' : 'FAIL ') + m); if (!c) { process.
   await pg.keyboard.type('cats');
   await key('Enter'); await wait(1000);
   var n = await pg.locator('.card').count();
-  ok(n === 20, 'search shows 20 video cards (channel filtered), got ' + n);
+  ok(n === 22, 'search shows 20 videos + 2 channels (playlist filtered), got ' + n);
   await pg.screenshot({ path: out + '/2-results.png' });
-  await key('ArrowRight'); await key('ArrowDown'); await key('ArrowDown'); await key('ArrowDown'); await wait(800);
+  await key('ArrowRight'); await key('ArrowDown'); await key('ArrowDown'); await key('ArrowDown'); await key('ArrowDown'); await wait(800); await key('ArrowUp'); await wait(200);
   n = await pg.locator('.card').count();
-  ok(n > 20, 'infinite scroll loaded more, now ' + n);
+  ok(n > 22, 'infinite scroll loaded more, now ' + n);
   await pg.screenshot({ path: out + '/3-scrolled.png' });
   await key('Enter'); await wait(1500);
   ok(await pg.evaluate(function () { return document.getElementById('s-player').classList.contains('on'); }), 'player screen open');
@@ -60,10 +60,10 @@ function ok(c, m) { console.log((c ? 'PASS ' : 'FAIL ') + m); if (!c) { process.
   await key('Escape'); await wait(400);
   // ---- search filters: Up to bar, Right x1 (Sort), Enter cycles to Newest and re-queries
   await key('ArrowUp'); await key('ArrowUp'); await key('ArrowUp'); await key('ArrowUp'); await key('ArrowUp'); await wait(200);
-  await key('ArrowRight'); await key('Enter'); await wait(900);
+  await key('ArrowRight'); await key('ArrowRight'); await key('Enter'); await wait(900);
   ok(reqs.some(function (u) { return /search\?.*sort_by=upload_date/.test(u); }), 'sort filter sent sort_by=upload_date');
   await pg.screenshot({ path: out + '/8-filters.png' });
-  ok(await pg.locator('.card').count() === 20, 'results reloaded after filter change');
+  ok(await pg.locator('.card').count() === 22, 'results reloaded after filter change');
   await key('ArrowRight'); await key('Enter'); await key('ArrowRight'); await key('Enter'); await wait(900);
   ok(reqs.some(function (u) { return /date=today/.test(u) && /duration=short/.test(u); }), 'date + duration filters sent');
   // ---- HD engine (AVPlay) with a fake TV player, in a fresh page
@@ -108,8 +108,73 @@ function ok(c, m) { console.log((c ? 'PASS ' : 'FAIL ') + m); if (!c) { process.
   ok(/itag=22/.test(fb[0]) && fb[1] >= 2 && !fb[2], 'failing AVPlay falls back to HTML5 progressive playback: ' + JSON.stringify(fb));
   await pg3.close(); await pg2.close();
   await pg.bringToFront();
+  // ================= channels + following =================
+  var pg5 = await ctx.newPage(), reqs5 = [];
+  pg5.on('request', function (r) { reqs5.push(r.url()); });
+  var k5 = function (k) { return pg5.keyboard.press(k); };
+  var red = function () { return pg5.evaluate(function () { var e = new KeyboardEvent('keydown', { bubbles: true }); Object.defineProperty(e, 'keyCode', { get: function () { return 403; } }); document.dispatchEvent(e); }); };
+  var store5 = function () { return pg5.evaluate(function () { return JSON.parse(localStorage.getItem('invtv.follows') || '[]'); }); };
+  await pg5.goto('http://localhost:8099/');
+  await pg5.keyboard.type('cats'); await k5('Enter'); await pg5.waitForTimeout(1000);
+  ok(reqs5.some(function (u) { return /search\?type=all/.test(u); }), 'default search asks for videos + channels (type=all)');
+  ok(await pg5.locator('.card.chan').count() === 2, 'channel cards shown in search results');
+  var avBg = await pg5.evaluate(function () { return document.querySelector('.card.chan .avatar').style.backgroundImage; });
+  ok(/localhost:4099\/ggpht\/x=s176/.test(avBg), 'ggpht avatar is rewritten to the instance proxy: ' + avBg);
+  ok(await pg5.locator('.card.chan').nth(1).locator('.avatar').innerText() === 'Z', 'third-party avatar replaced by a letter');
+  ok(!reqs5.some(function (u) { return /evil\.example|yt3\.ggpht/.test(u); }), 'no request ever made to Google or any third-party host');
+  // go to the first channel card (index 20): five rows down
+  for (var q = 0; q < 5; q++) { await k5('ArrowDown'); }
+  await k5('Enter'); await pg5.waitForTimeout(900);
+  ok(/Chan A/.test(await pg5.locator('#r-title').innerText()), 'channel page opened');
+  ok(await pg5.locator('.card').count() === 10, 'channel shows its own videos (10 on first page)');
+  ok(reqs5.some(function (u) { return /channels\/UCaaa\/videos\?sort_by=newest/.test(u); }), 'channel videos requested, newest first');
+  await pg5.waitForTimeout(300);
+  ok(/12\.3K subscribers/.test(await pg5.locator('#r-title').innerText()), 'subscriber count from channel info');
+  for (var q2 = 0; q2 < 3; q2++) { await k5('ArrowDown'); }
+  await pg5.waitForTimeout(700);
+  ok(await pg5.locator('.card').count() === 20, 'channel pagination via continuation loaded the next 10');
+  await pg5.screenshot({ path: out + '/10-channel.png' });
+  // follow from the bar
+  for (var q3 = 0; q3 < 4; q3++) { await k5('ArrowUp'); }
+  await k5('ArrowRight'); await k5('Enter'); await pg5.waitForTimeout(200);
+  ok((await store5()).length === 1 && (await store5())[0].id === 'UCaaa', 'channel followed and stored locally');
+  ok(/Following/.test(await pg5.locator('#f-follow').innerText()), 'follow button shows state');
+  // back unwinds to search results, same card focused
+  await k5('Escape'); await pg5.waitForTimeout(300);
+  ok(/cats/.test(await pg5.locator('#r-title').innerText()) && await pg5.locator('.card.f').getAttribute('data-i') === '20', 'Back returns to the search results with focus on the channel card');
+  ok(await pg5.locator('.card.chan .fav').count() === 1, 'followed channel is badged in results');
+  // Following list from the home screen
+  await k5('Escape'); await pg5.waitForTimeout(200);
+  await k5('ArrowRight'); await k5('ArrowRight'); await k5('Enter'); await pg5.waitForTimeout(400);
+  ok(/Following/.test(await pg5.locator('#r-title').innerText()) && await pg5.locator('.card.chan').count() === 1, 'Following list shows the followed channel');
+  await pg5.screenshot({ path: out + '/11-following.png' });
+  await k5('Enter'); await pg5.waitForTimeout(700);
+  ok(/Chan A/.test(await pg5.locator('#r-title').innerText()) && await pg5.locator('.card').count() === 10, 'opening a followed channel shows its videos');
+  await k5('Escape'); await pg5.waitForTimeout(300);
+  await red(); await pg5.waitForTimeout(300);
+  ok((await store5()).length === 0 && await pg5.locator('.card').count() === 0, 'RED in the Following list unfollows');
+  // type filter -> Channels only
+  await k5('Escape'); await pg5.waitForTimeout(200);
+  await pg5.locator('#q').fill('dogs'); await k5('Enter'); await pg5.waitForTimeout(800);
+  await k5('ArrowUp'); await k5('ArrowRight'); await k5('Enter'); await k5('Enter'); await pg5.waitForTimeout(800);
+  ok(reqs5.some(function (u) { return /search\?type=channel/.test(u); }) && await pg5.locator('.card.chan').count() === 2 && await pg5.locator('.card:not(.chan)').count() === 0, 'type filter: channels only');
+  // follow + open channel from the player menu
+  await k5('Escape'); await k5('Escape'); await pg5.waitForTimeout(200);
+  await pg5.locator('#q').fill('birds'); await k5('Enter'); await pg5.waitForTimeout(900);
+  await k5('Enter'); await pg5.waitForTimeout(900);
+  await k5('ArrowDown');
+  for (var q4 = 0; q4 < 4; q4++) { await k5('ArrowDown'); }
+  await k5('ArrowRight'); await pg5.waitForTimeout(150);
+  ok((await store5()).length === 1, 'player menu: Follow channel works');
+  await pg5.screenshot({ path: out + '/12-player-menu.png' });
+  await k5('ArrowDown'); await k5('Enter'); await pg5.waitForTimeout(800);
+  ok(/Chan A/.test(await pg5.locator('#r-title').innerText()) && await pg5.evaluate(function () { return document.getElementById('s-results').classList.contains('on'); }), 'player menu: Channel opens the channel page');
+  await k5('Escape'); await pg5.waitForTimeout(300);
+  ok(/birds/.test(await pg5.locator('#r-title').innerText()), 'Back from that channel returns to the search the video came from');
+  await pg5.close();
+  await pg.bringToFront();
   await key('Escape'); await wait(200);
-  await key('ArrowRight'); await key('ArrowRight'); await key('Enter'); await wait(1200);
+  await key('ArrowRight'); await key('ArrowRight'); await key('ArrowRight'); await key('Enter'); await wait(1200);
   await pg.screenshot({ path: out + '/6-settings.png' });
   ok(await pg.evaluate(function () { return document.getElementById('s-settings').classList.contains('on'); }), 'settings open');
   ok(errs.length === 0, 'no console/page errors ' + errs.join(' | '));

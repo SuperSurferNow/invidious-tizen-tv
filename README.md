@@ -11,13 +11,14 @@ A bare-bones, **anonymous YouTube search-and-watch app for Samsung Tizen TVs**, 
 You search. You get results. You press OK. It plays. That's it.
 
 - No home page, no recommendations, no "up next", no autoplay, no end screens
-- No accounts, no subscriptions, no history, no cookies — the only thing stored is which Invidious instance you picked
+- No accounts, no recommendations feed, no watch history, no cookies. The only things stored (on the TV, nowhere else) are your instance, a few playback preferences, and the **channels you choose to follow**
 - Thumbnails and video are fetched **through the Invidious instance**, so your TV never talks to Google
 - If an instance is down, the app silently tries the next one
 - **SponsorBlock** built in: sponsors, self-promo, "like & subscribe" reminders, intros and outros are skipped automatically (toast tells you), and shown as coloured marks on the progress bar. Lookups use SponsorBlock's k-anonymity endpoint — only the first 4 characters of a hash of the video id leave the TV, never the id itself. Toggle in the player's options menu.
-- **Search filters**: sort (relevance / newest / most viewed / top rated), upload date, and length — press ▲ from the first row.
+- **Channels in search results**, with a channel page (newest / popular / oldest videos) and a **Following** list — a plain list of channels you picked yourself, kept only on the TV: no feed, no "new videos" suggestions, no account. Follow with the on-screen button, with RED on any channel or video, or from the player menu.
+- **Search filters**: sort (relevance / newest / most viewed / top rated), upload date, length, and result type (videos & channels / videos / channels) — press ▲ from the first row.
 - **HD adaptive playback (beta)** through Samsung's native AVPlay player, with automatic fallback to the standard stream if it fails
-- Remembers (locally, on the TV) only: instance, SponsorBlock on/off, HD on/off, preferred subtitle language
+- Remembers (locally, on the TV) only: instance, followed channels, SponsorBlock on/off, HD on/off, preferred subtitle language
 - Plain ES5 / flexbox, no frameworks — written to run on old Tizen web runtimes too
 
 Targets **Tizen 5.0+ (2019 TVs and newer)** and is written to also work on older sets
@@ -28,10 +29,13 @@ Targets **Tizen 5.0+ (2019 TVs and newer)** and is written to also work on older
 | Key | Search | Results | Player |
 |---|---|---|---|
 | ◀ ▶ | move between box / buttons | move | seek ±10 s (hold: 30 s, 60 s) |
-| ▲ ▼ | – | move (loads more near the end); ▲ from the top row = filter bar (OK cycles a filter) | open options (quality · speed · subtitles · SponsorBlock) |
-| OK | opens the TV keyboard / presses button | play | play / pause |
+| ▲ ▼ | – | move (loads more near the end); ▲ from the top row = filter bar (OK cycles a filter) | open options (quality · speed · subtitles · SponsorBlock · follow channel · open channel) |
+| OK | opens the TV keyboard / presses button | play a video · open a channel | play / pause (in the menu: Channel → open it) |
+| RED | – | follow / unfollow the channel of the selected card | – |
+| CH ▲▼ | – | jump three rows | – |
+| 0–9 | – | – | jump to 0–90 % of the video |
 | Play · Pause · ⏪ ⏩ · Stop | | | work as expected |
-| Back | exit app | back to search | back to results (same card focused) |
+| Back | press twice to exit | back one step (channel → search → home) | back to the list you came from (same card focused) |
 
 When a video ends you're dropped back on the results list.
 
@@ -65,7 +69,8 @@ Public instances come and go — if you see "couldn't reach an instance", pick a
   **360p, sometimes 720p**. The *HD adaptive (beta)* entry in the Quality menu hands Invidious's DASH manifest to Samsung's
   AVPlay. The plumbing is tested against a fake AVPlay, but not on a real TV; if your TV can't play it the app drops back to
   the standard stream by itself. Choosing it once makes it the default for later videos. Playback speed isn't available in HD mode.
-- **Videos only**: channels and playlists are filtered out of results on purpose.
+- **Playlists** are not shown (videos and channels only).
+- **Following** is local to one TV: there's no sync between devices, and clearing the app's data clears the list.
 - **Not verified on real hardware**: tested in desktop Chromium at 1920×1080 against a mock Invidious + SponsorBlock API (see `test/`).
   Please open an issue with your TV model / Tizen version if something misbehaves.
 - Some public instances rate-limit or block API access; the failover helps but can't fix that.

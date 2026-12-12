@@ -42,6 +42,12 @@
     var s = (v >= 100 || u === '') ? String(Math.round(v)) : String(Math.round(v * 10) / 10);
     return s + u + ' views';
   }
+  function fmtNum(n) {
+    if (typeof n !== 'number' || isNaN(n)) { return ''; }
+    var v, u = '';
+    if (n >= 1e9) { v = n / 1e9; u = 'B'; } else if (n >= 1e6) { v = n / 1e6; u = 'M'; } else if (n >= 1e3) { v = n / 1e3; u = 'K'; } else { v = n; }
+    return ((v >= 100 || u === '') ? String(Math.round(v)) : String(Math.round(v * 10) / 10)) + u;
+  }
   function hostOf(url) { return url.replace(/^https?:\/\//, '').replace(/\/.*$/, ''); }
   function normBase(u) {
     u = (u || '').replace(/^\s+|\s+$/g, '');
@@ -193,8 +199,9 @@
   screens.search = {
     el: $('s-search'),
     show: function () {
-      S.items = [$('q'), $('go'), $('cfg')];
+      S.items = [$('q'), $('go'), $('fol'), $('cfg')];
       updateInstLabel();
+      updateFollowLabel();
       S.focus(0);
     },
     hide: function () { $('q').blur(); }
@@ -216,98 +223,277 @@
         doSearch($('q').value);
         return true;
       }
-      if (S.idx === 1) { doSearch($('q').value); } else { go('settings'); }
+      if (S.idx === 1) { doSearch($('q').value); } else if (S.idx === 2) { openFollows(); } else { go('settings'); }
       return true;
     }
-    if (k === 'back') { exitApp(); return true; }
+    if (k === 'back') {
+      var now = new Date().getTime();
+      if (now - (S.lastBack || 0) < 2500) { exitApp(); } else { S.lastBack = now; toast('Press BACK again to exit'); }
+      return true;
+    }
     return false;
   };
 
-  /* ============================================================ RESULTS */
+  /* ============================================================ FOLLOWING (stored on this TV only) */
+  var follows = parseJSON(store.get('follows'), []);
+  if (!(follows instanceof Array)) { follows = []; }
+  function followIndex(id) {
+    for (var i = 0; i < follows.length; i++) { if (follows[i].id === id) { return i; } }
+    return -1;
+  }
+  function updateFollowLabel() { $('fol').textContent = 'Following' + (follows.length ? ' (' + follows.length + ')' : ''); }
+  function saveFollows() { store.set('follows', JSON.stringify(follows)); updateFollowLabel(); }
+  function toggleFollow(ch) {
+    if (!ch || !ch.id) { return false; }
+    var i = followIndex(ch.id), now;
+    if (i >= 0) { follows.splice(i, 1); now = false; toast('Unfollowed ' + (ch.name || 'channel')); }
+    else { follows.push({ id: ch.id, name: ch.name || ch.id, av: ch.av || '' }); now = true; toast('Following ' + (ch.name || 'channel')); }
+    saveFollows();
+    return now;
+  }
+
+  /* Channel avatars: only ever loaded through the instance (relative path, or a ggpht URL rewritten to the
+     instance's /ggpht proxy). Anything else would contact a third party, so a letter is shown instead. */
+  function proxiedAvatar(thumbs, base) {
+    if (!thumbs || !thumbs.length) { return ''; }
+    var best = thumbs[0], i;
+    for (i = 1; i < thumbs.length; i++) {
+      if (Math.abs((thumbs[i].width || 0) - 176) < Math.abs((best.width || 0) - 176)) { best = thumbs[i]; }
+    }
+    var url = best.url || '';
+    if (url.indexOf('//') === 0) { url = 'https:' + url; }
+    var m = /^https?:\/\/([^\/]+)(\/.*)$/.exec(url);
+    if (!m) { return url.charAt(0) === '/' ? url : ''; }
+    if (m[1] === hostOf(base)) { return m[2]; }
+    if (/(^|\.)ggpht\.com$/.test(m[1])) { return '/ggpht' + m[2]; }
+    return '';
+  }
+
+  /* ============================================================ RESULTS (search results, a channel's videos, or the Following list) */
+  var TYPES = [['all', 'Videos & channels'], ['video', 'Videos'], ['channel', 'Channels']];
   var SORTS = [['', 'Relevance'], ['upload_date', 'Newest'], ['view_count', 'Most viewed'], ['rating', 'Top rated']];
   var DATES = [['', 'Any time'], ['today', 'Today'], ['week', 'This week'], ['month', 'This month'], ['year', 'This year']];
   var DURS = [['', 'Any length'], ['short', 'Under 4 min'], ['medium', '4–20 min'], ['long', 'Over 20 min']];
-  var FILTERS = [SORTS, DATES, DURS];
-  var R = { query: '', page: 0, items: [], seen: {}, loading: false, more: true, idx: 0, zone: 'grid', bar: 0, cols: 4, ty: 0, gen: 0, f: [0, 0, 0] };
+  var CH_SORTS = [['newest', 'Newest'], ['popular', 'Popular'], ['oldest', 'Oldest']];
+  var FILTERS = [TYPES, SORTS, DATES, DURS];
+  var BAR_ALL = ['newsearch', 'f-type', 'f-sort', 'f-date', 'f-dur', 'f-follow', 'f-csort'];
+  var genCounter = 0;
 
-  function barItems() { return [$('newsearch'), $('f-sort'), $('f-date'), $('f-dur')]; }
-  function renderFilters() {
-    $('f-sort').textContent = SORTS[R.f[0]][1];
-    $('f-date').textContent = DATES[R.f[1]][1];
-    $('f-dur').textContent = DURS[R.f[2]][1];
+  function newR(mode) {
+    return { mode: mode, query: '', ch: null, page: 0, cont: '', paged: false, items: [], seen: {}, loading: false, more: true,
+      idx: 0, zone: 'grid', bar: 0, cols: 4, ty: 0, gen: ++genCounter, f: [0, 0, 0, 0], cs: 0, status: '', dead: false };
+  }
+  var R = newR('search');
+  var navStack = []; /* lists we came from, so Back unwinds search -> channel -> video -> channel ... */
+
+  function barIds() {
+    if (R.mode === 'search') { return ['newsearch', 'f-type', 'f-sort', 'f-date', 'f-dur']; }
+    if (R.mode === 'channel') { return ['newsearch', 'f-follow', 'f-csort']; }
+    return ['newsearch'];
+  }
+  function applyFocus() {
+    var ids = barIds(), k;
+    for (k = 0; k < BAR_ALL.length; k++) { setF($(BAR_ALL[k]), R.zone === 'bar' && ids[R.bar] === BAR_ALL[k]); }
+    var cs = cards();
+    if (cs[R.idx]) { setF(cs[R.idx], R.zone === 'grid'); }
+  }
+  function renderBar() {
+    var ids = barIds(), k;
+    for (k = 0; k < BAR_ALL.length; k++) { $(BAR_ALL[k]).style.display = ids.indexOf(BAR_ALL[k]) >= 0 ? '' : 'none'; }
+    $('newsearch').textContent = R.mode === 'search' ? '◀ New search' : '◀ Back';
+    $('f-type').textContent = TYPES[R.f[0]][1];
+    $('f-sort').textContent = SORTS[R.f[1]][1];
+    $('f-date').textContent = DATES[R.f[2]][1];
+    $('f-dur').textContent = DURS[R.f[3]][1];
+    if (R.mode === 'channel') {
+      $('f-follow').textContent = followIndex(R.ch.id) >= 0 ? '★ Following' : '☆ Follow';
+      $('f-csort').textContent = CH_SORTS[R.cs][1];
+    }
+    R.bar = clamp(R.bar, 0, ids.length - 1);
+    applyFocus();
+  }
+  function renderTitle() {
+    var t = $('r-title'), main = '', hint = '', i;
+    if (R.mode === 'search') {
+      main = '“' + R.query + '”';
+      for (i = 0; i < R.items.length; i++) { if (R.items[i].type === 'channel') { hint = 'RED on a channel or video = follow'; break; } }
+    } else if (R.mode === 'channel') {
+      main = R.ch.name + (typeof R.ch.sub === 'number' ? '  ·  ' + fmtNum(R.ch.sub) + ' subscribers' : '');
+    } else {
+      main = 'Following';
+      hint = 'RED = unfollow';
+    }
+    t.textContent = main;
+    if (hint) { var h = el('span', 'hint2', hint); t.appendChild(h); }
+  }
+  function setStatus(r, msg) { r.status = msg; if (r === R) { $('r-status').textContent = msg; } }
+
+  /* rebuild the whole grid from R.items (used when (re)entering a list) */
+  function renderAll() {
+    var g = $('grid'), i;
+    g.innerHTML = '';
+    for (i = 0; i < R.items.length; i++) { appendCard(R.items[i], i); }
+    $('r-status').textContent = R.status || '';
+    renderTitle();
+    renderBar();
+    var tr = 'translateY(' + (-R.ty) + 'px)';
+    g.style.webkitTransform = tr; g.style.transform = tr;
   }
 
   function doSearch(q, keepFilters) {
     q = (q || '').replace(/^\s+|\s+$/g, '');
     if (!q) { toast('Type something to search'); return; }
-    if (!keepFilters) { R.f = [0, 0, 0]; R.bar = 0; }
-    R.query = q; R.page = 0; R.items = []; R.seen = {}; R.more = true; R.idx = 0; R.ty = 0; R.gen++;
-    R.zone = keepFilters ? 'bar' : 'grid';
-    R.loading = false;
-    $('grid').innerHTML = '';
-    $('r-status').textContent = '';
-    $('r-title').textContent = '“' + q + '”';
-    renderFilters();
-    var tr = 'translateY(0)';
-    $('grid').style.webkitTransform = tr; $('grid').style.transform = tr;
+    var f = keepFilters ? R.f : [0, 0, 0, 0], bar = keepFilters ? R.bar : 0;
+    R.dead = true;
+    if (!keepFilters) { navStack = []; }
+    R = newR('search');
+    R.f = f; R.bar = bar; R.query = q; R.zone = keepFilters ? 'bar' : 'grid';
+    renderAll();
     go('results');
     loadMore();
   }
 
-  function searchPath(page) {
-    var p = '/api/v1/search?type=video&q=' + encodeURIComponent(R.query) + '&page=' + page;
-    if (SORTS[R.f[0]][0]) { p += '&sort_by=' + SORTS[R.f[0]][0]; }
-    if (DATES[R.f[1]][0]) { p += '&date=' + DATES[R.f[1]][0]; }
-    if (DURS[R.f[2]][0]) { p += '&duration=' + DURS[R.f[2]][0]; }
+  function openFollows() {
+    R.dead = true; navStack = [];
+    R = newR('follows');
+    var list = follows.slice().sort(function (a, b) { return (a.name || '').toLowerCase() < (b.name || '').toLowerCase() ? -1 : 1; }), i;
+    for (i = 0; i < list.length; i++) {
+      R.items.push({ type: 'channel', author: list[i].name, authorId: list[i].id, _av: list[i].av, _base: instance });
+    }
+    R.more = false;
+    R.zone = R.items.length ? 'grid' : 'bar';
+    R.status = R.items.length ? '' : 'You aren’t following any channels yet. Open a channel and choose ☆ Follow, or press RED on a channel or video.';
+    renderAll();
+    go('results');
+  }
+
+  function openChannel(ch) {
+    if (!ch || !ch.id) { return; }
+    navStack.push(R);
+    if (navStack.length > 20) { navStack.shift(); }
+    R = newR('channel');
+    R.ch = { id: ch.id, name: ch.name || 'Channel', av: ch.av || '', sub: null };
+    renderAll();
+    go('results');
+    loadMore();
+    loadChannelInfo(R);
+  }
+
+  function loadChannelInfo(r) {
+    api('/api/v1/channels/' + encodeURIComponent(r.ch.id) + '?fields=author,authorThumbnails,subCount', function (err, d, base) {
+      if (err || !d || r.dead) { return; }
+      r.ch.name = d.author || r.ch.name;
+      r.ch.av = proxiedAvatar(d.authorThumbnails, base) || r.ch.av;
+      if (typeof d.subCount === 'number') { r.ch.sub = d.subCount; }
+      var fi = followIndex(r.ch.id);
+      if (fi >= 0) { follows[fi].name = r.ch.name; if (r.ch.av) { follows[fi].av = r.ch.av; } saveFollows(); }
+      if (r === R) { renderTitle(); renderBar(); }
+    });
+  }
+
+  function goBack() {
+    if (navStack.length) {
+      R.dead = true;
+      R = navStack.pop();
+      renderAll();
+      go('results');
+    } else {
+      go('search');
+    }
+  }
+
+  function searchPath(r, page) {
+    var type = TYPES[r.f[0]][0];
+    var p = '/api/v1/search?type=' + type + '&q=' + encodeURIComponent(r.query) + '&page=' + page;
+    if (type !== 'channel') {
+      if (SORTS[r.f[1]][0]) { p += '&sort_by=' + SORTS[r.f[1]][0]; }
+      if (DATES[r.f[2]][0]) { p += '&date=' + DATES[r.f[2]][0]; }
+      if (DURS[r.f[3]][0]) { p += '&duration=' + DURS[r.f[3]][0]; }
+    }
+    return p;
+  }
+  function channelPath(r, page) {
+    var p = '/api/v1/channels/' + encodeURIComponent(r.ch.id) + '/videos?sort_by=' + CH_SORTS[r.cs][0];
+    if (r.cont) { p += '&continuation=' + encodeURIComponent(r.cont); } else if (r.paged) { p += '&page=' + page; }
     return p;
   }
 
+  function accept(r, v, base) {
+    if (!v) { return null; }
+    if (v.type === 'channel' && v.authorId) {
+      v._av = proxiedAvatar(v.authorThumbnails, base); v._base = base;
+      return 'c:' + v.authorId;
+    }
+    if (v.videoId && (v.type === 'video' || !v.type)) {
+      v.type = 'video'; v._base = base;
+      if (r.mode === 'channel') { v.authorId = v.authorId || r.ch.id; v.author = v.author || r.ch.name; }
+      return v.videoId;
+    }
+    return null;
+  }
+
   function loadMore() {
-    if (R.loading || !R.more) { return; }
-    R.loading = true;
-    var gen = R.gen, page = R.page + 1;
-    if (page === 1) { spin(true); }
-    api(searchPath(page), function (err, data, base) {
-      if (gen !== R.gen) { return; }
-      R.loading = false;
-      spin(false);
-      if (err || !(data instanceof Array)) {
-        R.more = false;
-        if (!R.items.length) {
-          $('r-status').textContent = 'Couldn’t reach an Invidious instance. Press BACK, then open “Instance” to pick another.';
-        }
+    var r = R;
+    if (r.mode === 'follows' || r.loading || !r.more) { return; }
+    r.loading = true;
+    var page = r.page + 1;
+    if (!r.items.length) { spin(true); }
+    api(r.mode === 'channel' ? channelPath(r, page) : searchPath(r, page), function (err, data, base) {
+      r.loading = false;
+      spin(R.loading && !R.items.length);
+      if (r.dead) { return; }
+      var list = null, next = '';
+      if (!err) {
+        if (data instanceof Array) { list = data; if (r.mode === 'channel') { r.paged = true; } }
+        else if (r.mode === 'channel' && data && data.videos instanceof Array) { list = data.videos; next = data.continuation || ''; }
+      }
+      if (!list) {
+        r.more = false;
+        if (!r.items.length) { setStatus(r, 'Couldn’t reach an Invidious instance. Press BACK, then open “Instance” to pick another.'); }
         return;
       }
-      R.page = page;
-      var added = 0;
-      for (var i = 0; i < data.length; i++) {
-        var v = data[i];
-        if (!v || v.type !== 'video' || !v.videoId || R.seen[v.videoId]) { continue; }
-        R.seen[v.videoId] = 1;
-        v._base = base;
-        R.items.push(v);
-        appendCard(v, R.items.length - 1);
+      r.page = page; r.cont = next;
+      var added = 0, i;
+      for (i = 0; i < list.length; i++) {
+        var key = accept(r, list[i], base);
+        if (!key || r.seen[key]) { continue; }
+        r.seen[key] = 1;
+        r.items.push(list[i]);
+        if (r === R) { appendCard(list[i], r.items.length - 1); }
         added++;
       }
-      if (!added) { R.more = false; }
-      if (!R.items.length) { $('r-status').textContent = 'No results.'; }
-      if (page === 1) { focusCard(0); }
+      if (r.mode === 'channel' && !r.paged) { r.more = !!next; } else if (!added) { r.more = false; }
+      if (!r.items.length) { setStatus(r, r.mode === 'channel' ? 'This channel has no videos.' : 'No results.'); }
+      if (r === R) {
+        if (page === 1) { renderTitle(); focusCard(0); } else { renderTitle(); }
+      }
     });
   }
 
   function appendCard(v, i) {
-    var c = el('div', 'card');
-    var th = el('div', 'thumb');
-    th.style.backgroundImage = 'url(' + v._base + '/vi/' + v.videoId + '/mqdefault.jpg)';
-    var d;
-    if (v.liveNow) { d = el('div', 'dur live', 'LIVE'); } else if (v.lengthSeconds) { d = el('div', 'dur', fmtTime(v.lengthSeconds)); }
-    if (d) { th.appendChild(d); }
-    c.appendChild(th);
-    c.appendChild(el('div', 'ct', v.title || ''));
-    var meta = [v.author || ''];
-    var vc = fmtCount(v.viewCount);
-    if (vc) { meta.push(vc); }
-    if (v.publishedText) { meta.push(v.publishedText); }
+    var isCh = v.type === 'channel';
+    var c = el('div', 'card' + (isCh ? ' chan' : '')), th = el('div', 'thumb'), meta = [], d;
+    if (isCh) {
+      var nm = v.author || '?', av = el('div', 'avatar');
+      if (v._av) { av.style.backgroundImage = 'url(' + (v._base || instance) + v._av + ')'; } else { av.textContent = nm.charAt(0).toUpperCase(); }
+      th.appendChild(av);
+      if (R.mode !== 'follows' && followIndex(v.authorId) >= 0) { th.appendChild(el('div', 'fav', '★ Following')); }
+      c.appendChild(th);
+      c.appendChild(el('div', 'ct', nm));
+      if (typeof v.subCount === 'number') { meta.push(fmtNum(v.subCount) + ' subscribers'); }
+      if (v.videoCount) { meta.push(fmtNum(v.videoCount) + ' videos'); }
+      if (!meta.length) { meta.push('Channel'); }
+    } else {
+      th.style.backgroundImage = 'url(' + v._base + '/vi/' + v.videoId + '/mqdefault.jpg)';
+      if (v.liveNow) { d = el('div', 'dur live', 'LIVE'); } else if (v.lengthSeconds) { d = el('div', 'dur', fmtTime(v.lengthSeconds)); }
+      if (d) { th.appendChild(d); }
+      c.appendChild(th);
+      c.appendChild(el('div', 'ct', v.title || ''));
+      meta.push(v.author || '');
+      var vc = fmtCount(v.viewCount);
+      if (vc) { meta.push(vc); }
+      if (v.publishedText) { meta.push(v.publishedText); }
+    }
     c.appendChild(el('div', 'cm', meta.join(' · ')));
     c.setAttribute('data-i', i);
     $('grid').appendChild(c);
@@ -343,35 +529,65 @@
     if (i >= cs.length - R.cols * 2) { loadMore(); }
   }
 
-  function setZone(z) {
-    R.zone = z;
-    var bi = barItems(), k;
-    for (k = 0; k < bi.length; k++) { setF(bi[k], z === 'bar' && k === R.bar); }
-    var cs = cards();
-    if (cs[R.idx]) { setF(cs[R.idx], z === 'grid'); }
+  function setZone(z) { R.zone = z; applyFocus(); }
+
+  function activate(it) {
+    if (!it) { return; }
+    if (it.type === 'channel') { openChannel({ id: it.authorId, name: it.author, av: it._av }); } else { play(it); }
+  }
+
+  /* RED: follow / unfollow the focused channel (or the channel behind the focused video) */
+  function redOnCard() {
+    var it = R.items[R.idx];
+    if (!it || !it.authorId) { return; }
+    toggleFollow({ id: it.authorId, name: it.author, av: it.type === 'channel' ? it._av : '' });
+    if (R.mode === 'follows') {
+      R.items.splice(R.idx, 1);
+      if (!R.items.length) { R.zone = 'bar'; R.status = 'You aren’t following any channels yet.'; R.idx = 0; }
+      R.idx = clamp(R.idx, 0, Math.max(0, R.items.length - 1));
+      renderAll();
+      if (R.items.length) { focusCard(R.idx); }
+    } else {
+      renderAll();
+      focusCard(R.idx);
+    }
+  }
+
+  function barAction(id) {
+    var fi = ['f-type', 'f-sort', 'f-date', 'f-dur'].indexOf(id);
+    if (fi >= 0) {
+      R.f[fi] = (R.f[fi] + 1) % FILTERS[fi].length;
+      doSearch(R.query, true);
+      return true;
+    }
+    if (id === 'newsearch') { if (R.mode === 'search') { go('search'); } else { goBack(); } return true; }
+    if (id === 'f-follow') { toggleFollow({ id: R.ch.id, name: R.ch.name, av: R.ch.av }); renderBar(); return true; }
+    if (id === 'f-csort') {
+      var ch = R.ch, cs = (R.cs + 1) % CH_SORTS.length, bar = R.bar;
+      R.dead = true;
+      R = newR('channel'); R.ch = ch; R.cs = cs; R.bar = bar; R.zone = 'bar';
+      renderAll();
+      loadMore();
+      return true;
+    }
+    return false;
   }
 
   screens.results = {
     el: $('s-results'),
     show: function () {
-      renderFilters();
-      setZone(R.zone);
+      renderBar();
       if (R.items.length) { focusCard(R.idx); }
     }
   };
   screens.results.key = function (k) {
+    var ids = barIds();
     if (R.zone === 'bar') {
       if (k === 'down' && R.items.length) { setZone('grid'); return true; }
-      if (k === 'left') { R.bar = clamp(R.bar - 1, 0, 3); setZone('bar'); return true; }
-      if (k === 'right') { R.bar = clamp(R.bar + 1, 0, 3); setZone('bar'); return true; }
-      if (k === 'enter') {
-        if (R.bar === 0) { go('search'); return true; }
-        var fi = R.bar - 1;
-        R.f[fi] = (R.f[fi] + 1) % FILTERS[fi].length;
-        doSearch(R.query, true);
-        return true;
-      }
-      if (k === 'back') { go('search'); return true; }
+      if (k === 'left') { R.bar = clamp(R.bar - 1, 0, ids.length - 1); applyFocus(); return true; }
+      if (k === 'right') { R.bar = clamp(R.bar + 1, 0, ids.length - 1); applyFocus(); return true; }
+      if (k === 'enter') { return barAction(ids[R.bar]); }
+      if (k === 'back') { goBack(); return true; }
       return k === 'up' || k === 'down';
     }
     var n = R.items.length;
@@ -382,8 +598,11 @@
       if (R.idx + R.cols < n) { focusCard(R.idx + R.cols); } else if (R.idx + 1 < n) { focusCard(n - 1); } else { loadMore(); }
       return true;
     }
-    if (k === 'enter' || k === 'play' || k === 'playpause') { if (n) { play(R.items[R.idx]); } return true; }
-    if (k === 'back') { go('search'); return true; }
+    if (k === 'pgup') { focusCard(R.idx - R.cols * 3); return true; }
+    if (k === 'pgdn') { focusCard(Math.min(R.idx + R.cols * 3, n - 1)); return true; }
+    if (k === 'enter' || k === 'play' || k === 'playpause') { activate(R.items[R.idx]); return true; }
+    if (k === 'red') { redOnCard(); return true; }
+    if (k === 'back') { goBack(); return true; }
     return false;
   };
 
@@ -451,6 +670,7 @@
   screens.player = {
     el: $('s-player'),
     show: function (item) {
+      P.chan = { id: item.authorId || '', name: item.author || '', av: '' };
       P.item = item; P.gen++; P.failovers = 0; P.speedI = 2; P.capI = -1; P.cues = []; P.captions = [];
       P.pending = 0; P.menuOpen = false; P.resumeAt = 0;
       P.sb = []; P.sbDone = {}; P.sbReq = null; P.marksDone = false;
@@ -482,11 +702,12 @@
   }
 
   function loadInfo(id, gen) {
-    var fields = 'title,author,lengthSeconds,liveNow,hlsUrl,formatStreams,captions';
+    var fields = 'title,author,authorId,authorThumbnails,lengthSeconds,liveNow,hlsUrl,formatStreams,captions';
     api('/api/v1/videos/' + encodeURIComponent(id) + '?local=true&fields=' + fields, function (err, d, base) {
       if (gen !== P.gen) { return; }
       if (err || !d) { return fail('Couldn’t load this video. Press BACK.'); }
       P.base = base;
+      if (d.authorId) { P.chan = { id: d.authorId, name: d.author || P.chan.name, av: proxiedAvatar(d.authorThumbnails, base) || P.chan.av }; }
       var fm = [], i, s;
       if (d.liveNow && d.hlsUrl) {
         fm.push({ label: 'Live', url: /^https?:/.test(d.hlsUrl) ? d.hlsUrl : base + d.hlsUrl });
@@ -781,7 +1002,18 @@
         change: function () {
           P.sbOn = !P.sbOn; store.set('sb', P.sbOn ? '1' : '0');
           if (P.sbOn && P.item) { loadSB(P.item.videoId, P.gen); }
-        } }
+        } },
+      { name: 'Follow channel', val: function () { return followIndex(P.chan.id) >= 0 ? 'Yes' : 'No'; },
+        change: function () {
+          if (!P.chan.id) { toast('Channel unknown'); return; }
+          toggleFollow(P.chan);
+        } },
+      { name: 'Channel', val: function () { return P.chan.name || 'Open'; },
+        act: function () {
+          if (!P.chan.id) { toast('Channel unknown'); return; }
+          P.menuOpen = false;
+          openChannel(P.chan);
+        }, change: noop }
     ];
   }
   function renderMenu() {
@@ -790,7 +1022,7 @@
     for (i = 0; i < rows.length; i++) {
       var r = el('div', 'mrow' + (i === P.menuRow ? ' f' : ''));
       r.appendChild(el('span', '', rows[i].name));
-      r.appendChild(el('b', '', '‹  ' + rows[i].val() + '  ›'));
+      r.appendChild(el('b', '', rows[i].act ? rows[i].val() + '  ›' : '‹  ' + rows[i].val() + '  ›'));
       m.appendChild(r);
     }
     m.className = 'on';
@@ -799,13 +1031,19 @@
 
   screens.player.key = function (k) {
     if (P.menuOpen) {
-      if (k === 'up') { P.menuRow = clamp(P.menuRow - 1, 0, 3); }
-      else if (k === 'down') { P.menuRow = clamp(P.menuRow + 1, 0, 3); }
+      if (k === 'up') { P.menuRow = clamp(P.menuRow - 1, 0, menuRows().length - 1); }
+      else if (k === 'down') { P.menuRow = clamp(P.menuRow + 1, 0, menuRows().length - 1); }
       else if (k === 'left') { menuRows()[P.menuRow].change(-1); }
       else if (k === 'right') { menuRows()[P.menuRow].change(1); }
+      else if (k === 'enter' && menuRows()[P.menuRow].act) { menuRows()[P.menuRow].act(); return true; }
       else if (k === 'enter' || k === 'back') { closeMenu(); return true; }
       else { return false; }
       renderMenu(); showOsd(true);
+      return true;
+    }
+    if (/^n\d$/.test(k)) { /* number keys jump to 0-90% of the video */
+      var dd = eDur();
+      if (isFinite(dd) && dd > 0) { eSeek(dd * parseInt(k.charAt(1), 10) / 10); showOsd(); }
       return true;
     }
     switch (k) {
@@ -944,7 +1182,11 @@
       case 65376: return 'done';
       case 65385: return 'cancel';
       case 403: return 'red';
+      case 427: return 'pgup';
+      case 428: return 'pgdn';
     }
+    if (e.keyCode >= 48 && e.keyCode <= 57) { return 'n' + (e.keyCode - 48); }
+    if (e.keyCode >= 96 && e.keyCode <= 105) { return 'n' + (e.keyCode - 96); }
     return '';
   }
 
@@ -954,6 +1196,7 @@
     var a = document.activeElement, typing = a && a.tagName === 'INPUT';
     if (k === 'backspace') { if (typing) { return; } k = 'back'; }
     if (k === 'playpause' && e.keyCode === 32 && typing) { return; }
+    if (typing && /^n\d$/.test(k)) { return; }
     if (cur && cur.key && cur.key(k, e)) { e.preventDefault(); }
   }, false);
 
@@ -967,12 +1210,13 @@
 
   if (HAS_TIZEN) {
     try {
-      var tvKeys = ['MediaPlay', 'MediaPause', 'MediaPlayPause', 'MediaStop', 'MediaFastForward', 'MediaRewind', 'ColorF0Red'];
+      var tvKeys = ['MediaPlay', 'MediaPause', 'MediaPlayPause', 'MediaStop', 'MediaFastForward', 'MediaRewind', 'ColorF0Red', 'ChannelUp', 'ChannelDown', '0', '1', '2', '3', '4', '5', '6', '7', '8', '9'];
       for (var ki = 0; ki < tvKeys.length; ki++) { try { window.tizen.tvinputdevice.registerKey(tvKeys[ki]); } catch (e1) { /* ignore */ } }
     } catch (e2) { /* ignore */ }
   }
 
   $('go').addEventListener('click', function () { doSearch($('q').value); }, false);
+  $('fol').addEventListener('click', function () { openFollows(); }, false);
   $('cfg').addEventListener('click', function () { go('settings'); }, false);
   go('search');
 })();
